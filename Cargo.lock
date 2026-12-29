@@ -858,7 +858,7 @@ dependencies = [
 
 [[package]]
 name = "crewbot"
-version = "0.2.66"
+version = "0.2.69"
 dependencies = [
  "anyhow",
  "ashpd 0.14.3",
@@ -870,6 +870,7 @@ dependencies = [
  "enigo",
  "futures-util",
  "image",
+ "jni 0.21.1",
  "jsonwebtoken",
  "mime_guess",
  "oauth2",

@@ -108,6 +108,46 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  android-checks:
+    name: Android source checks
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        env:
+          GIT_DEFAULT_HASH: sha256
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - name: Set up Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+          cache-dependency-path: |
+            gen/android/**/*.gradle*
+            gen/android/gradle/wrapper/gradle-wrapper.properties
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools platforms;android-37.0 ndk;28.2.13676358'
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Initialize Tauri Android support
+        run: npm run tauri -- android init --ci --skip-targets-install
+
+      - name: Run Android lint
+        run: ./gradlew --no-daemon :app:lintUniversalDebug
+        working-directory: gen/android
+
   verify-manual-artifact:
     name: Verify release artifact flow
     needs: build-and-check

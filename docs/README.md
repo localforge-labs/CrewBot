@@ -22,6 +22,7 @@ CrewBot is a local-first desktop chat app built with a Rust service and a React 
 - [MCP server](mcp.md): Streamable HTTP and stdio transports, tools, resources, data limits, and client setup.
 - [HTTP API](http-api.md): local UI/backend route reference.
 - [Development](development.md): source map, build commands, and maintenance guidance.
+- [Android development](android-development.md): Android SDK setup, Tauri commands, and current port boundaries.
 - [UI motion and performance](ui-motion-and-performance.md): reduced-motion behavior, lightweight transitions, lazy-loaded views, and streaming render choices.
 - [Maintaining documentation](maintaining-docs.md): which pages and screenshots to update as the product changes.
 - [Troubleshooting](troubleshooting.md): common setup and connection problems.

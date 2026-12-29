@@ -1,4 +1,6 @@
-use crate::{db, Agent, AppState, LinkOpenMode, McpApprovalMode, PendingMcpApproval, Provider};
+use crate::{
+    db, server, Agent, AppState, LinkOpenMode, McpApprovalMode, PendingMcpApproval, Provider,
+};
 use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
@@ -137,6 +139,7 @@ pub async fn state(State(st): State<Arc<AppState>>) -> Res<Json<Value>> {
             "workspace": cfg.workspace.clone().unwrap_or_default(),
             "memory_enabled": cfg.memory_enabled,
             "enter_to_send": cfg.enter_to_send,
+            "mobile_server_enabled": cfg.mobile_server_enabled,
             "mcp_approval_mode": cfg.mcp_approval_mode,
             "link_open_mode": cfg.link_open_mode,
             "default_agent_id": cfg.default_agent_id.as_deref()
@@ -146,6 +149,30 @@ pub async fn state(State(st): State<Arc<AppState>>) -> Res<Json<Value>> {
         "home": db::home().to_string_lossy(),
         "data_dir": db::data_dir().to_string_lossy(),
     })))
+}
+
+pub async fn mobile_access(State(st): State<Arc<AppState>>) -> Json<Value> {
+    let enabled = st.config.lock().unwrap().mobile_server_enabled;
+    let runtime = st.mobile_server.lock().unwrap();
+    let active = runtime
+        .task
+        .as_ref()
+        .is_some_and(|task| !task.is_finished());
+    let port = runtime.port.unwrap_or(server::MOBILE_ACCESS_PORT);
+    let lan_url = if active {
+        server::primary_lan_ipv4().map(|address| format!("http://{address}:{port}"))
+    } else {
+        None
+    };
+    Json(json!({
+        "enabled": enabled,
+        "active": active,
+        "port": port,
+        "lan_url": lan_url,
+        "emulator_url": if active { Some(format!("http://10.0.2.2:{port}")) } else { None },
+        "token": if active { runtime.token.clone() } else { None },
+        "error": runtime.last_error,
+    }))
 }
 
 #[derive(Deserialize)]
@@ -353,6 +380,7 @@ pub struct SettingsIn {
     pub default_agent_id: Option<String>,
     pub memory_enabled: Option<bool>,
     pub enter_to_send: Option<bool>,
+    pub mobile_server_enabled: Option<bool>,
     pub mcp_approval_mode: Option<McpApprovalMode>,
     pub link_open_mode: Option<LinkOpenMode>,
 }
@@ -361,8 +389,11 @@ pub async fn save_settings(
     State(st): State<Arc<AppState>>,
     Json(input): Json<SettingsIn>,
 ) -> Res<Json<Value>> {
+    let previous_mobile_server_enabled;
+    let requested_mobile_server_enabled;
     {
         let mut cfg = st.config.lock().unwrap();
+        previous_mobile_server_enabled = cfg.mobile_server_enabled;
         if let Some(v) = input.temperature {
             cfg.temperature = Some(v.clamp(0.0, 2.0));
         }
@@ -397,14 +428,52 @@ pub async fn save_settings(
         if let Some(enabled) = input.enter_to_send {
             cfg.enter_to_send = enabled;
         }
+        if let Some(enabled) = input.mobile_server_enabled {
+            cfg.mobile_server_enabled = enabled;
+        }
         if let Some(mode) = input.mcp_approval_mode {
             cfg.mcp_approval_mode = mode;
         }
         if let Some(mode) = input.link_open_mode {
             cfg.link_open_mode = mode;
         }
+        requested_mobile_server_enabled = cfg.mobile_server_enabled;
     }
-    save(&st)?;
+    let listener_active = st
+        .mobile_server
+        .lock()
+        .unwrap()
+        .task
+        .as_ref()
+        .is_some_and(|task| !task.is_finished());
+    let should_update_mobile_server = requested_mobile_server_enabled
+        != previous_mobile_server_enabled
+        || (requested_mobile_server_enabled && !listener_active);
+    if should_update_mobile_server {
+        if crate::server::is_headless() {
+            st.config.lock().unwrap().mobile_server_enabled = previous_mobile_server_enabled;
+            return Err(bad(
+                "Mobile network access can only be changed in the Loom desktop app.",
+            ));
+        }
+        if let Err(error) =
+            crate::set_mobile_server_enabled(st.clone(), requested_mobile_server_enabled).await
+        {
+            st.config.lock().unwrap().mobile_server_enabled = previous_mobile_server_enabled;
+            return Err(ApiError(
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!("Mobile network access could not be changed: {error}"),
+            ));
+        }
+    }
+    if let Err(error) = save(&st) {
+        if should_update_mobile_server {
+            let _ =
+                crate::set_mobile_server_enabled(st.clone(), previous_mobile_server_enabled).await;
+            st.config.lock().unwrap().mobile_server_enabled = previous_mobile_server_enabled;
+        }
+        return Err(error);
+    }
     Ok(Json(json!({ "ok": true })))
 }
 

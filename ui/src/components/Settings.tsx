@@ -24,6 +24,7 @@ import { Slider } from "@/components/ui/slider";
 import {
   BookOpen,
   Check,
+  Copy,
   FolderOpen,
   Link2,
   Loader2,
@@ -39,7 +40,7 @@ import {
   X,
   type LucideIcon,
 } from "@/components/ui/icons";
-import { Agent, api, AppInfo, AppState, LinkOpenMode, McpApprovalMode, MemoryEntry, UpdateStatus } from "../api";
+import { Agent, api, AppInfo, AppState, LinkOpenMode, McpApprovalMode, MemoryEntry, MobileAccessStatus, UpdateStatus } from "../api";
 import AgentAvatar from "./AgentAvatar";
 import AgentIdentity from "./AgentIdentity";
 import FilePicker from "./FilePicker";
@@ -227,6 +228,9 @@ export default function SettingsPage({
   const [launcherSpecialAgentId, setLauncherSpecialAgentId] = useState("");
   const [memoryEnabled, setMemoryEnabled] = useState(true);
   const [enterToSend, setEnterToSend] = useState(true);
+  const [mobileServerEnabled, setMobileServerEnabled] = useState(false);
+  const [mobileAccess, setMobileAccess] = useState<MobileAccessStatus | null>(null);
+  const [mobileTokenCopied, setMobileTokenCopied] = useState(false);
   const [mcpApprovalMode, setMcpApprovalMode] = useState<McpApprovalMode>("balanced");
   const [linkOpenMode, setLinkOpenMode] = useState<LinkOpenMode>("external");
   const [saving, setSaving] = useState(false);
@@ -340,6 +344,16 @@ export default function SettingsPage({
 
   useEffect(() => {
     if (!state) return;
+    let active = true;
+    setMobileServerEnabled(state.settings.mobile_server_enabled ?? false);
+    api.mobileAccess()
+      .then((status) => { if (active) setMobileAccess(status); })
+      .catch(() => { if (active) setMobileAccess(null); });
+    return () => { active = false; };
+  }, [state]);
+
+  useEffect(() => {
+    if (!state) return;
     setTemperature(state.settings.temperature);
     setMaxTokens(state.settings.max_tokens);
     setSystemPrompt(state.settings.system_prompt);
@@ -363,9 +377,10 @@ export default function SettingsPage({
     setSaving(true);
     setError("");
     try {
-      await api.saveSettings({ temperature, max_tokens: maxTokens, system_prompt: systemPrompt, workspace, default_agent_id: defaultAgentId, memory_enabled: memoryEnabled, enter_to_send: enterToSend, mcp_approval_mode: mcpApprovalMode, link_open_mode: linkOpenMode });
+      await api.saveSettings({ temperature, max_tokens: maxTokens, system_prompt: systemPrompt, workspace, default_agent_id: defaultAgentId, memory_enabled: memoryEnabled, enter_to_send: enterToSend, mobile_server_enabled: mobileServerEnabled, mcp_approval_mode: mcpApprovalMode, link_open_mode: linkOpenMode });
       const fresh = await api.state();
       onSaved(fresh);
+      setMobileAccess(await api.mobileAccess());
       setSaved(true);
       setTimeout(() => setSaved(false), 1800);
     } catch (e: any) {
@@ -490,23 +505,88 @@ export default function SettingsPage({
                   Manage the services CrewBot uses and the Agents configured for them.
                 </CardDescription>
               </CardHeader>
-              <CardContent className="flex flex-wrap items-center gap-2">
-                <Button variant="outline" onClick={onProviders}>
-                  <Server />
-                  Manage providers
-                  <span className="text-muted-foreground">
-                    {state ? `(${state.providers.length})` : ""}
-                  </span>
-                </Button>
-                {onIntegrations && (
-                  <Button variant="outline" onClick={onIntegrations}>
-                    <Plug />
-                    Manage integrations
+              <CardContent className="space-y-4">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button variant="outline" onClick={onProviders}>
+                    <Server />
+                    Manage providers
+                    <span className="text-muted-foreground">
+                      {state ? `(${state.providers.length})` : ""}
+                    </span>
                   </Button>
-                )}
-                <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                  <AgentAvatar name="Agent" size={20} />
-                  {state ? `${state.agents.length} ${state.agents.length === 1 ? "Agent" : "Agents"}` : "no Agents"}
+                  {onIntegrations && (
+                    <Button variant="outline" onClick={onIntegrations}>
+                      <Plug />
+                      Manage integrations
+                    </Button>
+                  )}
+                  <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                    <AgentAvatar name="Agent" size={20} />
+                    {state ? `${state.agents.length} ${state.agents.length === 1 ? "Agent" : "Agents"}` : "no Agents"}
+                  </div>
+                </div>
+                <div className="space-y-3 border-t border-border/60 pt-4">
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="min-w-0 space-y-1">
+                      <Label htmlFor="mobile-server-enabled">Allow local network access</Label>
+                      <p className="text-sm text-muted-foreground">
+                        Let the Loom mobile app connect to this desktop and use its existing Agents and chats.
+                      </p>
+                    </div>
+                    <Switch
+                      id="mobile-server-enabled"
+                      checked={mobileServerEnabled}
+                      onCheckedChange={setMobileServerEnabled}
+                      aria-label="Allow local network access"
+                    />
+                  </div>
+                  {!mobileServerEnabled && mobileAccess?.active && (
+                    <p className="text-xs text-muted-foreground">Save changes to stop the mobile connection.</p>
+                  )}
+                  {mobileServerEnabled && !mobileAccess?.active && (
+                    <p className="text-xs text-muted-foreground">
+                      {mobileAccess?.error
+                        ? `Mobile access could not start: ${mobileAccess.error}. Toggle this off and on, then save to retry.`
+                        : "Save changes to start the authenticated connection on this local network."}
+                    </p>
+                  )}
+                  {mobileServerEnabled && mobileAccess?.active && (
+                    <div className="space-y-2 rounded-lg border border-border/60 bg-muted/20 p-3 text-sm">
+                      <p className="font-medium">Connect the mobile app</p>
+                      <div className="grid gap-2 sm:grid-cols-[auto_1fr] sm:items-center">
+                        <span className="text-muted-foreground">Android emulator</span>
+                        <code className="break-all rounded bg-background px-2 py-1 text-xs">{mobileAccess.emulator_url}</code>
+                        <span className="text-muted-foreground">Phone on this Wi-Fi</span>
+                        {mobileAccess.lan_url ? (
+                          <code className="break-all rounded bg-background px-2 py-1 text-xs">{mobileAccess.lan_url}</code>
+                        ) : (
+                          <span className="text-xs text-muted-foreground">No active LAN address detected.</span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={!mobileAccess.token}
+                          onClick={async () => {
+                            if (!mobileAccess.token) return;
+                            try {
+                              await navigator.clipboard.writeText(mobileAccess.token);
+                              setMobileTokenCopied(true);
+                              window.setTimeout(() => setMobileTokenCopied(false), 1800);
+                            } catch {
+                              setError("Could not copy the mobile access token. Check clipboard permission.");
+                            }
+                          }}
+                        >
+                          {mobileTokenCopied ? <Check /> : <Copy />}
+                          {mobileTokenCopied ? "Token copied" : "Copy access token"}
+                        </Button>
+                        <span className="text-xs text-muted-foreground">Enter this token in the mobile app’s server settings.</span>
+                      </div>
+                      <p className="text-xs text-muted-foreground">Only enable this on a trusted local network. The connection uses HTTP, so avoid public or untrusted Wi-Fi.</p>
+                    </div>
+                  )}
                 </div>
               </CardContent>
             </Card>

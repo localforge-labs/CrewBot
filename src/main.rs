@@ -1,8 +1,32 @@
 mod auth;
+#[cfg(not(target_os = "android"))]
+mod browser;
+#[cfg(target_os = "android")]
+#[path = "browser_android.rs"]
 mod browser;
 mod chatgpt_oauth;
 mod db;
+#[cfg(not(target_os = "android"))]
 mod gui;
+#[cfg(target_os = "android")]
+mod gui {
+    pub(crate) fn is_allowed_external_url(_: &tauri::Url) -> bool {
+        false
+    }
+
+    pub(crate) fn launch_system_browser(_: &tauri::Url) -> Result<(), String> {
+        Err("Opening an external browser is not available on Android yet.".into())
+    }
+
+    #[derive(Clone)]
+    pub(crate) struct DesktopRuntime;
+
+    pub(crate) async fn focus_existing_main_window(_: DesktopRuntime) -> Result<(), String> {
+        Err("Loom has no desktop window on Android.".into())
+    }
+
+    pub(crate) fn restart(_: DesktopRuntime) {}
+}
 mod integration_oauth;
 mod integrations;
 mod internet;
@@ -10,6 +34,10 @@ mod local_access;
 mod mcp;
 mod provider_oauth;
 mod routes;
+#[cfg(not(target_os = "android"))]
+mod screen_capture;
+#[cfg(target_os = "android")]
+#[path = "screen_capture_android.rs"]
 mod screen_capture;
 mod server;
 mod skills;
@@ -142,6 +170,10 @@ pub struct Config {
     pub memory_enabled: bool,
     #[serde(default = "enter_to_send_by_default")]
     pub enter_to_send: bool,
+    /// Start the authenticated desktop API on the local network for mobile
+    /// clients. This remains off unless explicitly enabled by the user.
+    #[serde(default)]
+    pub mobile_server_enabled: bool,
     #[serde(default)]
     pub github: integrations::GitHubIntegration,
     #[serde(default)]
@@ -339,6 +371,15 @@ pub struct AppState {
     pub pending_browser_handoffs: Mutex<HashMap<String, PendingBrowserHandoff>>,
     pub screen_capture: Arc<screen_capture::ScreenCaptureManager>,
     pub(crate) gui_runtime: Mutex<Option<gui::DesktopRuntime>>,
+    pub(crate) mobile_server: Mutex<MobileServerRuntime>,
+}
+
+#[derive(Default)]
+pub(crate) struct MobileServerRuntime {
+    pub task: Option<tokio::task::JoinHandle<()>>,
+    pub port: Option<u16>,
+    pub token: Option<String>,
+    pub last_error: Option<String>,
 }
 
 pub struct PendingMcpApproval {
@@ -482,7 +523,15 @@ fn add_voice_worker_headers(response: &mut Response) {
     );
 }
 
-fn main() -> anyhow::Result<()> {
+#[cfg(target_os = "android")]
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    // Android launches the native Compose client. It connects to Loom's
+    // desktop/server API over HTTP and does not start a local backend here.
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn run() -> anyhow::Result<()> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     if args.len() == 1 && matches!(args[0].as_str(), "--version" | "-V" | "version") {
         println!(
@@ -563,6 +612,11 @@ fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
+#[cfg(not(target_os = "android"))]
+fn main() -> anyhow::Result<()> {
+    run()
+}
+
 async fn run_headless_server(options: server::ServeOptions) -> anyhow::Result<()> {
     let address = std::net::SocketAddr::new(options.host, options.port);
     let listener = tokio::net::TcpListener::bind(address).await?;
@@ -628,6 +682,7 @@ pub(crate) fn create_app_state() -> anyhow::Result<Arc<AppState>> {
         pending_browser_handoffs: Mutex::new(HashMap::new()),
         screen_capture: Arc::new(screen_capture::ScreenCaptureManager::default()),
         gui_runtime: Mutex::new(None),
+        mobile_server: Mutex::new(MobileServerRuntime::default()),
     }))
 }
 
@@ -656,6 +711,7 @@ pub(crate) fn create_ephemeral_app_state() -> anyhow::Result<Arc<AppState>> {
         pending_browser_handoffs: Mutex::new(HashMap::new()),
         screen_capture: Arc::new(screen_capture::ScreenCaptureManager::default()),
         gui_runtime: Mutex::new(None),
+        mobile_server: Mutex::new(MobileServerRuntime::default()),
     }))
 }
 
@@ -714,6 +770,11 @@ async fn prepare_service(runtime: &tokio::runtime::Runtime) -> anyhow::Result<De
     };
 
     let state = create_app_state()?;
+    if state.config.lock().unwrap().mobile_server_enabled {
+        if let Err(error) = set_mobile_server_enabled(state.clone(), true).await {
+            eprintln!("Loom mobile access could not start: {error}");
+        }
+    }
     let app = build_app(
         state.clone(),
         preferred,
@@ -753,6 +814,77 @@ async fn focus_desktop_window(State(state): State<Arc<AppState>>) -> Response {
     }
 }
 
+/// Start or stop the authenticated LAN listener while sharing the desktop
+/// application's live state and database. The loopback listener used by the
+/// desktop webview stays separate and private.
+pub(crate) async fn set_mobile_server_enabled(
+    state: Arc<AppState>,
+    enabled: bool,
+) -> anyhow::Result<()> {
+    if !enabled {
+        let task = {
+            let mut runtime = state.mobile_server.lock().unwrap();
+            let task = runtime.task.take();
+            *runtime = MobileServerRuntime::default();
+            task
+        };
+        if let Some(task) = task {
+            task.abort();
+            let _ = task.await;
+        }
+        return Ok(());
+    }
+
+    {
+        let runtime = state.mobile_server.lock().unwrap();
+        if runtime
+            .task
+            .as_ref()
+            .is_some_and(|task| !task.is_finished())
+        {
+            return Ok(());
+        }
+    }
+
+    let token = match server::load_or_create_mobile_token() {
+        Ok(token) => token,
+        Err(error) => {
+            state.mobile_server.lock().unwrap().last_error = Some(error.to_string());
+            return Err(error);
+        }
+    };
+    let port = server::MOBILE_ACCESS_PORT;
+    let listener =
+        match tokio::net::TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, port)).await {
+            Ok(listener) => listener,
+            Err(error) => {
+                state.mobile_server.lock().unwrap().last_error = Some(error.to_string());
+                return Err(error.into());
+            }
+        };
+    let app = build_app(
+        state.clone(),
+        port,
+        server::ServerAuth::with_token(token.clone()),
+        None,
+    );
+    let task_state = state.clone();
+    let task = tokio::spawn(async move {
+        if let Err(error) = axum::serve(listener, app).await {
+            eprintln!("Loom mobile access server error: {error}");
+            task_state.mobile_server.lock().unwrap().last_error = Some(error.to_string());
+        }
+    });
+    let mut runtime = state.mobile_server.lock().unwrap();
+    *runtime = MobileServerRuntime {
+        task: Some(task),
+        port: Some(port),
+        token: Some(token),
+        last_error: None,
+    };
+    Ok(())
+}
+
 fn build_app(
     state: Arc<AppState>,
     port: u16,
@@ -781,6 +913,7 @@ fn build_app(
         .route("/api/app/update/restart", post(updater::restart_now))
         .route("/api/local-access/terminal", get(terminal::websocket))
         .route("/api/state", get(routes::state))
+        .route("/api/mobile-access", get(routes::mobile_access))
         .route("/api/settings", post(routes::save_settings))
         .route(
             "/api/memories",

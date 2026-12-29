@@ -8,11 +8,77 @@ use axum::{
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use reqwest::Url;
-use std::{env, net::IpAddr, sync::Arc};
+use std::{
+    env,
+    fs::OpenOptions,
+    io::Write,
+    net::{IpAddr, Ipv4Addr, UdpSocket},
+    sync::Arc,
+};
 
 const DEFAULT_HOST: &str = "0.0.0.0";
 const DEFAULT_PORT: u16 = 8787;
+pub const MOBILE_ACCESS_PORT: u16 = 8788;
 const MIN_TOKEN_LENGTH: usize = 32;
+
+/// Create (or read) the desktop-to-mobile bearer secret without placing it in
+/// the general Loom settings file. On Unix the file is private to the user.
+pub fn load_or_create_mobile_token() -> anyhow::Result<String> {
+    let config_dir = crate::db::config_dir();
+    std::fs::create_dir_all(&config_dir)?;
+    let path = config_dir.join("mobile-server-token");
+    if path.exists() {
+        let token = std::fs::read_to_string(&path)?.trim().to_string();
+        if token.len() < MIN_TOKEN_LENGTH {
+            anyhow::bail!("The saved mobile access token is invalid; remove it and restart Loom to create a new one.");
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+        }
+        return Ok(token);
+    }
+
+    let token = format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    );
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    match options.open(&path) {
+        Ok(mut file) => {
+            file.write_all(token.as_bytes())?;
+            file.sync_all()?;
+            Ok(token)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            let existing = std::fs::read_to_string(&path)?.trim().to_string();
+            if existing.len() < MIN_TOKEN_LENGTH {
+                anyhow::bail!("The saved mobile access token is invalid.");
+            }
+            Ok(existing)
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Select the IPv4 address chosen for the machine's ordinary outbound route.
+/// UDP connect only selects a route; it does not send a packet.
+pub fn primary_lan_ipv4() -> Option<Ipv4Addr> {
+    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    socket.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).ok()?;
+    match socket.local_addr().ok()?.ip() {
+        IpAddr::V4(address) if !address.is_loopback() && !address.is_unspecified() => Some(address),
+        _ => None,
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct ServeOptions {

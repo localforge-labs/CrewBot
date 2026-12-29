@@ -164,8 +164,19 @@ export type Settings = {
   default_agent_id: string;
   memory_enabled: boolean;
   enter_to_send: boolean;
+  mobile_server_enabled: boolean;
   mcp_approval_mode: McpApprovalMode;
   link_open_mode: LinkOpenMode;
+};
+
+export type MobileAccessStatus = {
+  enabled: boolean;
+  active: boolean;
+  port: number;
+  lan_url: string | null;
+  emulator_url: string | null;
+  token: string | null;
+  error: string | null;
 };
 
 export type AppInfo = {
@@ -461,6 +472,7 @@ export const api = {
   serverInfo: () => jsonFetch<CrewBotServerInfo>("/api/server/info"),
   dataApiToken: () => jsonFetch<{ token: string }>("/api/auth/token"),
   state: () => jsonFetch<AppState>("/api/state"),
+  mobileAccess: () => jsonFetch<MobileAccessStatus>("/api/mobile-access"),
   signup: (email: string, password: string, name: string, image: string) => jsonFetch<{ account: Account }>("/api/auth/sign-up", {
     method: "POST",
     body: JSON.stringify({ email, password, name, image }),

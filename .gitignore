@@ -4,10 +4,11 @@
 /ui/dist/
 /ui/tsconfig.tsbuildinfo
 
-# Local runtime data and generated scaffolds are not project source
+# Local runtime data and non-source generated output
 /data/
 /_45htsqn/
-/gen/
+/gen/*
+!/gen/android/
 /my_flutter_app/
 /smoke/
 /spaces/

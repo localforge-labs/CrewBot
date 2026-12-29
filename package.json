@@ -1,0 +1,7 @@
+{
+  "name": "loom-android-build",
+  "private": true,
+  "scripts": {
+    "tauri": "npx --yes --package @tauri-apps/cli@2.13.0 tauri"
+  }
+}
