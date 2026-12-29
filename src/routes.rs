@@ -12418,6 +12418,7 @@ mod routing_tests {
             screen_capture: Default::default(),
             megathread_db: std::sync::Mutex::new(rusqlite::Connection::open_in_memory().unwrap()),
             megathread_agent: std::sync::Mutex::new(None),
+            mobile_server: Default::default(),
             gui_runtime: std::sync::Mutex::new(None),
         });
         let (tx, mut rx) = mpsc::channel(8);
@@ -13442,6 +13443,7 @@ mod routing_tests {
             screen_capture: Default::default(),
             megathread_db: std::sync::Mutex::new(rusqlite::Connection::open_in_memory().unwrap()),
             megathread_agent: std::sync::Mutex::new(None),
+            mobile_server: Default::default(),
             gui_runtime: std::sync::Mutex::new(None),
         });
 
@@ -13592,6 +13594,7 @@ mod routing_tests {
             screen_capture: Default::default(),
             megathread_db: std::sync::Mutex::new(rusqlite::Connection::open_in_memory().unwrap()),
             megathread_agent: std::sync::Mutex::new(None),
+            mobile_server: Default::default(),
             gui_runtime: std::sync::Mutex::new(None),
         });
 
@@ -13745,6 +13748,7 @@ mod routing_tests {
             screen_capture: Default::default(),
             megathread_db: std::sync::Mutex::new(rusqlite::Connection::open_in_memory().unwrap()),
             megathread_agent: std::sync::Mutex::new(None),
+            mobile_server: Default::default(),
             gui_runtime: std::sync::Mutex::new(None),
         });
         let make_input = |conversation_id: Option<String>, content: &str| TeamIn {
@@ -13937,6 +13941,7 @@ mod routing_tests {
             screen_capture: Default::default(),
             megathread_db: std::sync::Mutex::new(rusqlite::Connection::open_in_memory().unwrap()),
             megathread_agent: std::sync::Mutex::new(None),
+            mobile_server: Default::default(),
             gui_runtime: std::sync::Mutex::new(None),
         });
         let make_input = |conversation_id: Option<String>, content: &str| TeamIn {
@@ -14402,6 +14407,7 @@ mod routing_tests {
             screen_capture: Default::default(),
             megathread_db: std::sync::Mutex::new(rusqlite::Connection::open_in_memory().unwrap()),
             megathread_agent: std::sync::Mutex::new(None),
+            mobile_server: Default::default(),
             gui_runtime: std::sync::Mutex::new(None),
         });
 
@@ -14547,6 +14553,7 @@ mod routing_tests {
             screen_capture: Default::default(),
             megathread_db: std::sync::Mutex::new(rusqlite::Connection::open_in_memory().unwrap()),
             megathread_agent: std::sync::Mutex::new(None),
+            mobile_server: Default::default(),
             gui_runtime: std::sync::Mutex::new(None),
         };
         let mut agent = Agent {
@@ -14687,6 +14694,7 @@ mod routing_tests {
             screen_capture: Default::default(),
             megathread_db: std::sync::Mutex::new(rusqlite::Connection::open_in_memory().unwrap()),
             megathread_agent: std::sync::Mutex::new(None),
+            mobile_server: Default::default(),
             gui_runtime: std::sync::Mutex::new(None),
         });
         let created = create_agent(
@@ -14796,6 +14804,7 @@ mod routing_tests {
             screen_capture: Default::default(),
             megathread_db: std::sync::Mutex::new(rusqlite::Connection::open_in_memory().unwrap()),
             megathread_agent: std::sync::Mutex::new(Some(agent)),
+            mobile_server: Default::default(),
             gui_runtime: std::sync::Mutex::new(None),
         });
 

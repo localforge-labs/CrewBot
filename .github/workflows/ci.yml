@@ -144,6 +144,15 @@ jobs:
       - name: Initialize Tauri Android support
         run: npm run tauri -- android init --ci --skip-targets-install
 
+      - name: Fetch locked Rust sources
+        run: cargo fetch --locked
+
+      - name: Link Tauri Android Gradle module
+        run: |
+          tauri_android_dir="$(cargo metadata --locked --format-version 1 | python3 -c 'import json, os, sys; data=json.load(sys.stdin); package=next(item for item in data["packages"] if item["name"] == "tauri"); print(os.path.join(os.path.dirname(package["manifest_path"]), "mobile", "android"))')"
+          test -d "$tauri_android_dir"
+          printf "include ':tauri-android'\nproject(':tauri-android').projectDir = new File(\"%s\")\n" "$tauri_android_dir" > gen/android/tauri.settings.gradle
+
       - name: Run Android lint
         run: ./gradlew --no-daemon :app:lintUniversalDebug
         working-directory: gen/android
